@@ -17,6 +17,7 @@
 package org.apache.catalina.realm;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 import java.util.ArrayList;
 import java.util.List;
@@ -34,9 +35,11 @@ import org.apache.catalina.startup.TesterMapRealm;
 import org.apache.tomcat.unittest.TesterContext;
 import org.apache.tomcat.unittest.TesterRequest;
 import org.apache.tomcat.unittest.TesterResponse;
+import org.apache.tomcat.util.buf.HexUtils;
 import org.apache.tomcat.util.descriptor.web.SecurityCollection;
 import org.apache.tomcat.util.descriptor.web.SecurityConstraint;
 import org.apache.tomcat.util.http.Method;
+import org.apache.tomcat.util.security.ConcurrentMessageDigest;
 
 public class TestRealmBase {
 
@@ -101,6 +104,60 @@ public class TestRealmBase {
 
         Assert.assertNotNull(p);
         Assert.assertEquals(USER1, p.getName());
+    }
+
+    @Test
+    public void testDigestAuthenticateValidUser() throws Exception {
+        doTestDigestAuthenticate(PWD, USER1, PWD, true);
+    }
+
+    @Test
+    public void testDigestAuthenticateInvalidUser() throws Exception {
+        // User does not exist - client uses the String "null" as the password
+        doTestDigestAuthenticate(PWD, USER99, "null", false);
+    }
+
+    @Test
+    public void testDigestAuthenticateNullPassword() throws Exception {
+        // User exists but has no password - client uses the String "null" as the password
+        doTestDigestAuthenticate(null, USER1, "null", false);
+    }
+
+    private void doTestDigestAuthenticate(String serverPassword, String clientUser, String clientPassword,
+            boolean expectAuthenticated) throws Exception {
+        Context context = new TesterContext();
+        TesterMapRealm realm = new TesterMapRealm();
+        realm.setContainer(context);
+        realm.start();
+
+        realm.addUser(USER1, serverPassword);
+
+        String algorithm = "SHA-256";
+        String realmName = "realm";
+        String nonce = "nonce";
+        String nc = "00000001";
+        String cnonce = "cnonce";
+        String qop = "auth";
+
+        String digestA1 = digest(algorithm, clientUser + ":" + realmName + ":" + clientPassword);
+        String digestA2 = digest(algorithm, "GET:/test");
+        String clientDigest =
+                digest(algorithm, digestA1 + ":" + nonce + ":" + nc + ":" + cnonce + ":" + qop + ":" + digestA2);
+
+        Principal p = realm.authenticate(clientUser, clientDigest, nonce, nc, cnonce, qop, realmName, digestA2,
+                algorithm);
+
+        if (expectAuthenticated) {
+            Assert.assertNotNull(p);
+            Assert.assertEquals(clientUser, p.getName());
+        } else {
+            Assert.assertNull(p);
+        }
+    }
+
+    private static String digest(String algorithm, String input) {
+        return HexUtils.toHexString(
+                ConcurrentMessageDigest.digest(algorithm, input.getBytes(StandardCharsets.ISO_8859_1)));
     }
 
     @Test
